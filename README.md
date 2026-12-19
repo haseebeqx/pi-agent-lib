@@ -270,6 +270,31 @@ Chat-style applications (one agent per browser session) get a few lifecycle help
 
 `checkModel("anthropic/claude-haiku-5-5")` resolves the selector and checks credentials without building an agent or spending a model call, so a bad configuration fails before any work starts. `sharedModelRuntime()` returns one model runtime per process for applications that build many short-lived agents (for example a fresh agent per item); pass `{ refresh: true }` after a login.
 
+### Extension-registered providers (no `models.json` entry)
+
+Some tools register their provider through a Pi extension instead of writing `models.json` — for example [muse-inference](https://github.com/meta-models/muse-inference), whose `pi.mjs` calls `pi.registerProvider("muse-inference", …)` and only activates when `MUSE_INFERENCE_PI_MODEL` is set (as `muse-inference serve pi` does). `modelId` resolution happens after extensions are loaded, so such a model works without a `models.json` entry:
+
+```ts
+process.env.MUSE_INFERENCE_PI_MODEL = JSON.stringify({
+  baseUrl: "http://127.0.0.1:8000/v1", id: "glimmer_1_5",
+  contextWindow: 131072, maxTokens: 32768,
+  reasoningEfforts: ["low", "medium", "high", "xhigh"], input: ["text"],
+});
+
+// Coding mode: the extension is discovered from ~/.pi/agent/extensions/
+// (where `muse-inference serve pi` symlinks it).
+const coder = await codingAgent({ modelId: "muse-inference/glimmer_1_5", instructions: "…" });
+
+// Isolated mode: load the extension explicitly (no discovery).
+const local = await isolatedAgent({
+  modelId: "muse-inference/glimmer_1_5",
+  instructions: "…",
+  isolatedResources: { extensionPaths: ["/path/to/muse_inference/pi.mjs"] },
+});
+```
+
+The local server must be running (`muse-inference serve`). Without the extension (or a `models.json` entry), `muse-inference/glimmer_1_5` fails with Pi's "not found" error. `flushExtensionProviderRegistrations(runtime, resourceLoader)` is exported for callers that resolve models against a custom resource loader.
+
 ## Scripted agents for tests
 
 `scriptedAgent()` is a `PiAgent` backed by a script instead of a model. It calls the real tools' `execute()`, emits the same session events, and honours limits, retries, and output tools, so application code can be tested deterministically and run offline:

@@ -1,5 +1,5 @@
 export { createAgent, agent, codingAgent, isolatedAgent, modelLabel, PiAgent } from "./agent.js";
-export { checkModel, createModelRuntime, resolveModel, sharedModelRuntime } from "./model.js";
+export { checkModel, createModelRuntime, flushExtensionProviderRegistrations, resolveModel, sharedModelRuntime } from "./model.js";
 export type { ModelCheck } from "./model.js";
 export { OutputError, RunAbortedError, RunFailedError } from "./errors.js";
 export type { RunAbortReason } from "./errors.js";

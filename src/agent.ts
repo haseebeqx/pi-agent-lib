@@ -7,7 +7,8 @@ import {
   type AgentSessionEvent,
   type PromptOptions,
 } from "@earendil-works/pi-coding-agent";
-import { resolveModel } from "./model.js";
+import { join } from "node:path";
+import { flushExtensionProviderRegistrations, resolveModel } from "./model.js";
 import { codingResourceLoader, isolatedResourceLoader, isolatedResourceLoaderWithExtensions } from "./resource-loader.js";
 import { RunAbortedError, RunFailedError, type RunAbortReason } from "./errors.js";
 import { runForOutput, type OutputRunOptions, type OutputRunResult, type OutputTool } from "./output.js";
@@ -285,8 +286,12 @@ export function isolatedSettingsManager(cwd: string, agentDir?: string): Setting
 
 export async function createAgent(options: AgentOptions): Promise<PiAgent> {
   const cwd = options.cwd ?? process.cwd();
-  const runtime = options.runtime ?? await ModelRuntime.create();
-  const model = options.model ?? resolveModel(runtime, options.modelId);
+  // Honor an explicit agentDir for credentials/models.json, as Pi's
+  // createAgentSession does; otherwise ModelRuntime.create() uses the
+  // default agent directory regardless of agentDir.
+  const runtime = options.runtime ?? await ModelRuntime.create(options.agentDir
+    ? { authPath: join(options.agentDir, "auth.json"), modelsPath: join(options.agentDir, "models.json") }
+    : undefined);
   const customTools = options.tools ?? [];
   const mode = options.mode ?? "isolated";
   const settingsManager = options.settingsManager ?? (mode === "coding"
@@ -316,6 +321,24 @@ export async function createAgent(options: AgentOptions): Promise<PiAgent> {
           resources: isolatedResources,
         })
       : isolatedResourceLoader(options.instructions, options.skills));
+  // Resolve modelId only after extensions are loaded: extension-registered
+  // providers (e.g. muse-inference, which ships a Pi extension rather than
+  // a models.json entry) are not visible to resolveModel() until their
+  // pending registrations are flushed into the runtime.
+  let model: any;
+  if (options.model) {
+    model = options.model;
+  } else if (options.modelId) {
+    const registrationErrors = flushExtensionProviderRegistrations(runtime, resourceLoader);
+    try {
+      model = resolveModel(runtime, options.modelId);
+    } catch (error) {
+      if (registrationErrors.length > 0) {
+        throw new Error(`${error instanceof Error ? error.message : String(error)} (extension provider registration errors: ${registrationErrors.join("; ")})`);
+      }
+      throw error;
+    }
+  }
   const extensionTools = mode === "isolated" ? (options.isolatedResources?.extensionTools ?? []) : [];
   const selectedTools = options.coreTools === undefined && mode === "coding"
     ? undefined

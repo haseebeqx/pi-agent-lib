@@ -1,6 +1,5 @@
 import { ModelRuntime, type AgentSessionEvent } from "@earendil-works/pi-coding-agent";
 import { createAgent, PiAgent } from "./agent.js";
-import { resolveModel } from "./model.js";
 import type { AgentOptions, RunOptions, RunResult, ThinkingLevel } from "./types.js";
 
 export interface AgentRuntimeOptions {
@@ -22,15 +21,16 @@ export class AgentRuntime {
   private constructor(
     modelRuntime: ModelRuntime,
     private readonly options: AgentRuntimeOptions,
-    private readonly defaultModel: any,
   ) {
     this.modelRuntime = modelRuntime;
   }
 
   static async create(options: AgentRuntimeOptions = {}): Promise<AgentRuntime> {
-    const modelRuntime = await ModelRuntime.create();
-    const defaultModel = options.model ?? resolveModel(modelRuntime, options.modelId);
-    return new AgentRuntime(modelRuntime, options, defaultModel);
+    // Do not resolve modelId here: extension-registered providers (e.g.
+    // muse-inference) only become visible once an agent's extensions are
+    // loaded, which happens in createAgent(). Deferring lets a runtime-level
+    // modelId resolve per agent, after that agent's extensions are flushed.
+    return new AgentRuntime(await ModelRuntime.create(), options);
   }
 
   async agent(options: RuntimeAgentOptions): Promise<PiAgent> {
@@ -40,8 +40,8 @@ export class AgentRuntime {
       name,
       cwd: options.cwd ?? this.options.cwd,
       runtime: this.modelRuntime,
-      model: options.model ?? (options.modelId ? undefined : this.defaultModel),
-      modelId: options.modelId,
+      model: options.model ?? (options.modelId ? undefined : this.options.model),
+      modelId: options.modelId ?? this.options.modelId,
       thinking: options.thinking ?? this.options.thinking,
       retries: options.retries ?? this.options.retries,
       onEvent: event => {

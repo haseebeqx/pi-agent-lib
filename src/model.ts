@@ -1,6 +1,7 @@
 import {
   ModelRuntime,
   resolveCliModel,
+  type ResourceLoader,
 } from "@earendil-works/pi-coding-agent";
 
 export async function createModelRuntime(): Promise<ModelRuntime> {
@@ -24,6 +25,39 @@ export function sharedModelRuntime(options: { refresh?: boolean } = {}): Promise
     });
   }
   return shared;
+}
+
+/**
+ * Register providers queued by extension loading into `runtime`.
+ *
+ * Extensions (including `muse-inference`'s `pi.mjs`, which registers the
+ * `muse-inference` provider instead of writing `models.json`) only queue
+ * their `pi.registerProvider()` calls while the resource loader loads them;
+ * Pi normally flushes that queue when the session's extension runner binds,
+ * which is after model selection. Flush it here so `resolveModel()` can see
+ * extension-registered models. Returns registration errors (empty when all
+ * registrations succeeded) instead of throwing, so one broken extension
+ * does not block models from other providers.
+ */
+export function flushExtensionProviderRegistrations(runtime: ModelRuntime, resourceLoader: ResourceLoader): string[] {
+  const extensionRuntime = resourceLoader.getExtensions().runtime;
+  const errors: string[] = [];
+  const flush = <T>(pending: readonly T[], register: (entry: T) => void) => {
+    for (const entry of pending) {
+      try {
+        register(entry);
+      } catch (error) {
+        errors.push(`Extension "${(entry as { extensionPath?: string }).extensionPath ?? "<unknown>"}" error: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
+  };
+  flush(extensionRuntime.pendingProviderRegistrations, entry => runtime.registerProvider(entry.name, entry.config as never));
+  extensionRuntime.pendingProviderRegistrations = [];
+  flush(extensionRuntime.pendingNativeProviderRegistrations, entry => runtime.registerNativeProvider(entry.provider));
+  extensionRuntime.pendingNativeProviderRegistrations = [];
+  flush(extensionRuntime.pendingVirtualModelRegistrations, entry => runtime.registerVirtualModel(entry.definition));
+  extensionRuntime.pendingVirtualModelRegistrations = [];
+  return errors;
 }
 
 export function resolveModel(runtime: ModelRuntime, modelId?: string): any {
